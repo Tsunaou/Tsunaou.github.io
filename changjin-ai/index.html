@@ -1090,13 +1090,42 @@ body:not(.reading) .cover :is(.lead,.bio){display:none}
  .event-role{position:static;transform:none;font-size:clamp(13px,3.7cqw,18px);margin:14px auto 0;text-wrap:balance}
 }
 @media print{.scene.cover .scene-layout{width:100%}}
+</style><style>/* The talk clock is independent of the page timing guide and auto-play. */
+.talk-clock{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;color:#115c48;font:500 14px/1.2 var(--sans)}
+.talk-clock .time-readout{display:inline-flex;align-items:baseline;gap:7px;margin-right:4px}
+.talk-clock .digits{font:700 21px/1.1 var(--mono);font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.talk-clock[data-tone=soon]{color:#945000}
+.talk-clock[data-tone=urgent],.talk-clock[data-tone=over]{color:#ae2921}
+.talk-clock button{width:auto;height:auto;min-height:36px;border-radius:7px;font:600 14px/1.2 var(--sans);padding:6px 11px;touch-action:manipulation}
+.talk-clock .clock-toggle{background:#e1efe8;color:#104f3f;border:1px solid #b8d5c8}
+.talk-clock .clock-reset{background:transparent;color:#486256;padding-inline:6px}
+.talk-clock button:hover:not(:disabled){background:#d2e7db;color:#103f35}
+.talk-clock button:disabled{opacity:.4;cursor:default}
+.talk-clock .clock-reset[data-armed=yes]{color:#a33224;background:#fff0e9}
+.talk-clock button:focus-visible{outline:2px solid #135990;outline-offset:2px}
+.sheet-bar .talk-clock{margin-left:auto;margin-right:16px}
+@media(max-width:990px){.mast-inner .brand-topic{display:none}}
+@media(max-width:800px){.mast-inner .brand{display:none}.mast-inner{padding-inline:14px}.utility button{padding-inline:7px}}
+@media(max-width:460px){
+ .mast-inner{padding-inline:8px;flex-wrap:wrap;justify-content:center;gap:0 12px}
+ .mast-inner .talk-clock{width:100%;padding-top:4px}
+ .mast-inner .utility{gap:15px}
+ .mast-inner .utility button{min-height:32px;padding-block:3px}
+ .sheet-bar{padding:8px 12px;flex-wrap:wrap}
+ .sheet-bar .talk-clock{order:3;width:100%;margin:5px 0 0}
+}
+@media print{.talk-clock{display:none!important}}
 </style></head>
 <body class="edition-source">
 <div class="app">
 <header class="masthead">
   <div class="mast-inner">
     <div class="brand"><span class="brand-stamp" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><b>长晋人才年会</b><span class="brand-topic">A　原稿顺讲</span></div>
-    <nav class="utility" aria-label="演示工具">
+    <div class="talk-clock" id="talkClock" role="group" aria-label="演讲计时器" title="全场 15 分钟，按 T 开始、暂停或继续。计时不会自动翻页。">
+ <span class="time-readout" role="timer" aria-live="off"><span id="talkClockLabel">剩余</span><b class="digits" id="talkClockDigits">15:00</b></span>
+ <button type="button" class="clock-toggle" id="talkClockToggle" aria-keyshortcuts="T" title="开始、暂停或继续计时（T）">开始计时</button>
+ <button type="button" class="clock-reset" id="talkClockReset" title="点两次重置到 15 分钟" disabled>重置</button>
+</div><nav class="utility" aria-label="演示工具">
       <button type="button" id="contentsButton" aria-haspopup="dialog"><span class="glyph grid-glyph" aria-hidden="true"></span>目录</button>
       <button type="button" id="notesButton" aria-haspopup="dialog"><span class="glyph note-glyph" aria-hidden="true"></span>讲稿</button>
       <button type="button" id="readerButton" aria-pressed="false" title="切换逐页放映与连续阅读"><span class="glyph read-glyph" aria-hidden="true"></span><span id="readerLabel">连续阅读</span></button>
@@ -1389,7 +1418,11 @@ body:not(.reading) .cover :is(.lead,.bio){display:none}
 </footer>
 </div>
 <dialog id="sheet" aria-labelledby="sheetTitle">
-  <header class="sheet-bar"><h2 id="sheetTitle">演示目录</h2><button id="closeSheet" aria-label="关闭" title="关闭">×</button></header>
+  <header class="sheet-bar"><h2 id="sheetTitle">演示目录</h2><div class="talk-clock" id="sheetClock" role="group" aria-label="演讲计时器" title="全场 15 分钟，按 T 开始、暂停或继续。计时不会自动翻页。">
+ <span class="time-readout" role="timer" aria-live="off"><span id="sheetClockLabel">剩余</span><b class="digits" id="sheetClockDigits">15:00</b></span>
+ <button type="button" class="clock-toggle" id="sheetClockToggle" aria-keyshortcuts="T" title="开始、暂停或继续计时（T）">开始计时</button>
+ <button type="button" class="clock-reset" id="sheetClockReset" title="点两次重置到 15 分钟" disabled>重置</button>
+</div><button id="closeSheet" aria-label="关闭" title="关闭">×</button></header>
   <div id="sheetBody"></div>
 </dialog>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
@@ -1489,6 +1522,71 @@ body:not(.reading) .cover :is(.lead,.bio){display:none}
 <script>'use strict';
 
 const byId = id => document.getElementById(id);
+// Use a wall-clock deadline so background tabs and slow frames never lose time.
+(() => {
+  const duration = 15 * 60 * 1000;
+  const key = 'changjin-ai.speech-clock.v1';
+  const clocks = ['talkClock','sheetClock'].map(id => ({
+    root: byId(id), label: byId(id+'Label'), digits: byId(id+'Digits'),
+    toggle: byId(id+'Toggle'), reset: byId(id+'Reset')
+  }));
+  let left = duration, deadline = null, tick, disarm, armed = false;
+  try {
+    const state = JSON.parse(sessionStorage.getItem(key));
+    if (state && Number.isFinite(state.left) && (state.deadline === null || Number.isFinite(state.deadline))) {
+      left = state.left; deadline = state.deadline;
+    }
+  } catch (_) {}
+  const pad = n => String(n).padStart(2,'0');
+  const put = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  function paint() {
+    clearTimeout(tick);
+    const running = deadline !== null, idle = !running && left === duration;
+    const ms = running ? deadline - Date.now() : left;
+    const seconds = Math.ceil(ms / 1000), n = Math.abs(seconds);
+    const over = ms < 0;
+    const tone = over ? 'over' : ms <= 60000 ? 'urgent' : ms <= 180000 ? 'soon' : 'normal';
+    for (const c of clocks) {
+      if (c.root.dataset.tone !== tone) c.root.dataset.tone = tone;
+      put(c.label,over ? '超时' : '剩余');
+      put(c.digits,pad(Math.floor(n/60))+':'+pad(n%60));
+      put(c.toggle,running ? '暂停' : idle ? '开始计时' : '继续');
+      put(c.reset,armed ? '确认重置' : '重置');
+      c.reset.disabled = idle;
+      c.reset.dataset.armed = armed ? 'yes' : 'no';
+    }
+    if (running) tick = setTimeout(paint,Math.max(30,ms-(seconds-1)*1000+10));
+  }
+  function save() {
+    clearTimeout(disarm); armed = false;
+    try { sessionStorage.setItem(key,JSON.stringify({left,deadline})); } catch (_) {}
+    paint();
+  }
+  function toggle() {
+    if (deadline === null) deadline = Date.now()+left;
+    else { left = deadline-Date.now(); deadline = null; }
+    save();
+  }
+  function reset() {
+    if (armed) { deadline = null; left = duration; save(); return; }
+    armed = true; paint();
+    disarm = setTimeout(() => { armed = false; paint(); },5000);
+  }
+  for (const c of clocks) {
+    c.toggle.onclick = e => { toggle(); if (e && e.detail) c.toggle.blur(); };
+    c.reset.onclick = reset;
+  }
+  document.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey || e.ctrlKey || e.metaKey ||
+        !['t','T'].includes(e.key) || e.target.isContentEditable ||
+        e.target.closest('input,textarea,select,[role="textbox"]')) return;
+    e.preventDefault(); toggle();
+  });
+  document.addEventListener('visibilitychange',paint);
+  window.addEventListener('pageshow',paint);
+  paint();
+})();
+
 const all = selector => Array.from(document.querySelectorAll(selector));
 const data = JSON.parse(byId('slides-data').textContent);
 const pages = all('.scene');
